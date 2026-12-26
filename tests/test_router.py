@@ -97,3 +97,22 @@ def test_mixed_offload_and_custom_gpu_layers() -> None:
     assert d_fb.device == "cpu"
     assert d_fb.gpu_layers == 0
     assert d_fb.warnings
+
+
+def test_moe_hybrid_dispatch_policy() -> None:
+    p_igpu = simulate_profile(
+        ram_gb=16,
+        accelerators=[AcceleratorInfo(kind=AcceleratorKind.VULKAN_IGPU, name="Adreno X1-45")],
+    )
+    d = plan_dispatch(
+        p_igpu,
+        backend_name="ik_llama",
+        is_moe=True,
+        requested_offload="moe-hybrid",
+    )
+    assert d.device == "mixed"
+    assert d.prefill_device == "igpu"
+    assert d.decode_device == "cpu"
+    assert d.gpu_layers == 99
+    assert d.moe_expert_placement == "hybrid"
+    assert d.offload_policy == "moe_igpu_attention_cpu_experts"

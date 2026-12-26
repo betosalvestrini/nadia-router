@@ -25,7 +25,7 @@ class WorkloadRequest(BaseModel):
     backend_name: str
     is_ternary: bool = False
     is_moe: bool = False
-    requested_offload: Literal["auto", "cpu", "igpu", "dgpu", "npu", "mixed"] = "auto"
+    requested_offload: Literal["auto", "cpu", "igpu", "dgpu", "npu", "mixed", "moe-hybrid"] = "auto"
 
 
 class DispatchDecision(BaseModel):
@@ -36,5 +36,7 @@ class DispatchDecision(BaseModel):
     decode_device: TargetDevice = "cpu"
     gpu_layers: int = Field(default=0, ge=0)
     moe_router_device: TargetDevice = "cpu"
+    offload_policy: str = "cpu_only"
+    moe_expert_placement: Literal["cpu", "gpu", "hybrid"] = "cpu"
     reason: str
     warnings: list[str] = Field(default_factory=list)
