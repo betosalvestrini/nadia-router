@@ -1,0 +1,42 @@
+"""Unit tests for nadia-router."""
+
+from __future__ import annotations
+
+from nadia_profiler import AcceleratorInfo, AcceleratorKind, simulate_profile
+
+from nadia_router import build_capability_matrix, plan_dispatch
+
+
+def test_capability_matrix_and_no_fake_npu() -> None:
+    profile = simulate_profile(
+        ram_gb=16,
+        accelerators=[AcceleratorInfo(kind=AcceleratorKind.OPENVINO_NPU, name="Intel NPU")],
+    )
+    devices = {c.device for c in build_capability_matrix(profile)}
+    assert {"cpu", "npu"}.issubset(devices)
+
+    # ik_llama has no NPU execution path -> must fall back honestly to cpu with gpu_layers=0.
+    decision = plan_dispatch(profile, backend_name="ik_llama", requested_offload="npu")
+    assert decision.device == "cpu"
+    assert decision.gpu_layers == 0
+    assert decision.warnings
+
+
+def test_dgpu_and_explicit_igpu_offload() -> None:
+    p_dgpu = simulate_profile(
+        ram_gb=16,
+        accelerators=[AcceleratorInfo(kind=AcceleratorKind.DISCRETE_GPU, name="RTX 4060")],
+    )
+    d = plan_dispatch(p_dgpu, backend_name="ik_llama", requested_offload="auto")
+    assert d.device == "dgpu"
+    assert d.gpu_layers == 99
+
+    p_igpu = simulate_profile(
+        ram_gb=16,
+        accelerators=[AcceleratorInfo(kind=AcceleratorKind.VULKAN_IGPU, name="Iris Xe")],
+    )
+    d_auto = plan_dispatch(p_igpu, backend_name="ik_llama", requested_offload="auto")
+    assert d_auto.device == "cpu"
+    d_exp = plan_dispatch(p_igpu, backend_name="ik_llama", requested_offload="igpu")
+    assert d_exp.device == "igpu"
+    assert d_exp.gpu_layers == 99
