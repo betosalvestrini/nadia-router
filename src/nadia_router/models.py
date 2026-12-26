@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-TargetDevice = Literal["cpu", "igpu", "dgpu", "npu"]
+TargetDevice = Literal["cpu", "igpu", "dgpu", "npu", "mixed"]
 
 
 class DeviceCapability(BaseModel):
@@ -25,7 +25,7 @@ class WorkloadRequest(BaseModel):
     backend_name: str
     is_ternary: bool = False
     is_moe: bool = False
-    requested_offload: Literal["auto", "cpu", "igpu", "dgpu", "npu"] = "auto"
+    requested_offload: Literal["auto", "cpu", "igpu", "dgpu", "npu", "mixed"] = "auto"
 
 
 class DispatchDecision(BaseModel):

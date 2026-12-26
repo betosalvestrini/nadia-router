@@ -71,3 +71,29 @@ def test_custom_backend_capability_flags() -> None:
     )
     assert d_no_npu.device == "cpu"
     assert d_no_npu.warnings
+
+
+def test_mixed_offload_and_custom_gpu_layers() -> None:
+    p_igpu = simulate_profile(
+        ram_gb=16,
+        accelerators=[AcceleratorInfo(kind=AcceleratorKind.VULKAN_IGPU, name="Adreno X1-45")],
+    )
+    d_mix = plan_dispatch(
+        p_igpu, backend_name="ik_llama", requested_offload="mixed", gpu_layers=12
+    )
+    assert d_mix.device == "mixed"
+    assert d_mix.prefill_device == "igpu"
+    assert d_mix.decode_device == "mixed"
+    assert d_mix.gpu_layers == 12
+
+    d_exp = plan_dispatch(
+        p_igpu, backend_name="ik_llama", requested_offload="igpu", gpu_layers=20
+    )
+    assert d_exp.device == "igpu"
+    assert d_exp.gpu_layers == 20
+
+    p_cpu = simulate_profile(ram_gb=16)
+    d_fb = plan_dispatch(p_cpu, backend_name="ik_llama", requested_offload="mixed")
+    assert d_fb.device == "cpu"
+    assert d_fb.gpu_layers == 0
+    assert d_fb.warnings

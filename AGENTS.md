@@ -16,3 +16,4 @@ pytest -v
 ## Invariants
 - Never claim NPU or GPU offload when either the host hardware OR the backend runtime lacks support; emit a warning and fall back to `cpu` with `gpu_layers=0`.
 - Default shared-RAM integrated GPUs to `cpu` in `auto` mode because iGPU and CPU compete for system memory bandwidth on 4–16 GB systems.
+- Use `requested_offload="mixed"` with optional `gpu_layers=N` (default `14`) to split layers across CPU + iGPU/dGPU cleanly.

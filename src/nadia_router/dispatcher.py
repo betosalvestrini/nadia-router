@@ -60,6 +60,7 @@ def plan_dispatch(
     requested_offload: str = "auto",
     supports_gpu: bool | None = None,
     supports_npu: bool | None = None,
+    gpu_layers: int | None = None,
 ) -> DispatchDecision:
     """Choose an honest device placement supported by both host and backend."""
     backend = backend_name.strip().lower()
@@ -105,15 +106,35 @@ def plan_dispatch(
             warnings=warnings,
         )
 
+    if req == "mixed":
+        if (has_dgpu or has_igpu) and backend_has_gpu:
+            prefill_dev = "dgpu" if has_dgpu else "igpu"
+            layers = gpu_layers if gpu_layers is not None else 14
+            return DispatchDecision(
+                device="mixed",
+                prefill_device=prefill_dev,  # type: ignore[arg-type]
+                decode_device="mixed",
+                gpu_layers=max(layers, 1),
+                reason=(
+                    f"Mixed CPU+{prefill_dev.upper()} split offload ({max(layers, 1)} GPU layers) "
+                    f"via {backend}."
+                ),
+            )
+        warnings.append(
+            f"Requested mixed offload is unavailable for backend '{backend}'; using CPU."
+        )
+        return DispatchDecision(device="cpu", reason="Fallback to CPU.", warnings=warnings)
+
     if req in {"dgpu", "igpu"}:
         available = has_dgpu if req == "dgpu" else has_igpu
         if available and backend_has_gpu:
+            layers = gpu_layers if gpu_layers is not None else 99
             return DispatchDecision(
                 device=req,  # type: ignore[arg-type]
                 prefill_device=req,  # type: ignore[arg-type]
                 decode_device=req,  # type: ignore[arg-type]
-                gpu_layers=99,
-                reason=f"GPU offload enabled for {req} via {backend}.",
+                gpu_layers=layers,
+                reason=f"GPU offload enabled for {req} ({layers} layers) via {backend}.",
             )
         warnings.append(
             f"Requested {req} offload is unavailable for backend '{backend}'; using CPU."
