@@ -58,6 +58,8 @@ def plan_dispatch(
     is_ternary: bool = False,
     is_moe: bool = False,
     requested_offload: str = "auto",
+    supports_gpu: bool | None = None,
+    supports_npu: bool | None = None,
 ) -> DispatchDecision:
     """Choose an honest device placement supported by both host and backend."""
     backend = backend_name.strip().lower()
@@ -68,8 +70,12 @@ def plan_dispatch(
     has_dgpu = any(c.device == "dgpu" for c in caps)
     has_igpu = any(c.device == "igpu" for c in caps)
     has_npu = any(c.device == "npu" for c in caps)
-    backend_has_gpu = backend in _GPU_LAYER_BACKENDS
-    backend_has_npu = backend in _NPU_BACKENDS
+    backend_has_gpu = (
+        supports_gpu if supports_gpu is not None else (backend in _GPU_LAYER_BACKENDS)
+    )
+    backend_has_npu = (
+        supports_npu if supports_npu is not None else (backend in _NPU_BACKENDS)
+    )
 
     if req == "cpu" or is_ternary:
         reason = (
@@ -114,14 +120,15 @@ def plan_dispatch(
         )
         return DispatchDecision(device="cpu", reason="Fallback to CPU.", warnings=warnings)
 
-    # Auto mode: route QNN backends straight to a detected NPU.
-    if has_npu and backend in {"qnn", "onnxruntime-qnn"}:
+    # Auto mode: route QNN or caller-declared NPU backends straight to a detected NPU.
+    if has_npu and (backend in {"qnn", "onnxruntime-qnn"} or supports_npu is True):
+        decode_dev = "npu" if backend in {"qnn", "onnxruntime-qnn"} or supports_npu else "cpu"
         return DispatchDecision(
             device="npu",
             prefill_device="npu",
-            decode_device="npu",
+            decode_device=decode_dev,  # type: ignore[arg-type]
             gpu_layers=0,
-            reason="Routing inference to Qualcomm Hexagon NPU via QNN.",
+            reason=f"Routing inference to NPU via {backend}.",
         )
 
     # Auto mode: only offload to discrete GPU by default; keep shared-RAM iGPU opt-in because

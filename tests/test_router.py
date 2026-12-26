@@ -46,3 +46,28 @@ def test_dgpu_and_explicit_igpu_offload() -> None:
     d_exp = plan_dispatch(p_igpu, backend_name="ik_llama", requested_offload="igpu")
     assert d_exp.device == "igpu"
     assert d_exp.gpu_layers == 99
+
+
+def test_custom_backend_capability_flags() -> None:
+    p_dgpu = simulate_profile(
+        ram_gb=16,
+        accelerators=[AcceleratorInfo(kind=AcceleratorKind.DISCRETE_GPU, name="RTX 4060")],
+    )
+    d_gpu = plan_dispatch(p_dgpu, backend_name="ollama", supports_gpu=True)
+    assert d_gpu.device == "dgpu"
+    assert d_gpu.gpu_layers == 99
+
+    p_npu = simulate_profile(
+        ram_gb=16,
+        accelerators=[AcceleratorInfo(kind=AcceleratorKind.SNAPDRAGON_NPU, name="Hexagon NPU")],
+    )
+    d_npu = plan_dispatch(p_npu, backend_name="custom-npu", supports_npu=True)
+    assert d_npu.device == "npu"
+    assert d_npu.prefill_device == "npu"
+    assert d_npu.decode_device == "npu"
+
+    d_no_npu = plan_dispatch(
+        p_npu, backend_name="custom-cpu", supports_npu=False, requested_offload="npu"
+    )
+    assert d_no_npu.device == "cpu"
+    assert d_no_npu.warnings
