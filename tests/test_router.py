@@ -21,6 +21,12 @@ def test_capability_matrix_and_no_fake_npu() -> None:
     assert decision.gpu_layers == 0
     assert decision.warnings
 
+    # qnn routes directly to the detected NPU in auto and npu modes.
+    qnn_dec = plan_dispatch(profile, backend_name="qnn", requested_offload="auto")
+    assert qnn_dec.device == "npu"
+    assert qnn_dec.prefill_device == "npu"
+    assert qnn_dec.decode_device == "npu"
+
 
 def test_dgpu_and_explicit_igpu_offload() -> None:
     p_dgpu = simulate_profile(

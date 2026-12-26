@@ -7,7 +7,7 @@ from nadia_profiler.models import AcceleratorKind, HardwareProfile
 from nadia_router.models import DeviceCapability, DispatchDecision
 
 _GPU_LAYER_BACKENDS = {"ik_llama", "llama_cpp", "llama.cpp"}
-_NPU_BACKENDS = {"openvino", "torc"}
+_NPU_BACKENDS = {"openvino", "torc", "qnn", "onnxruntime-qnn"}
 
 
 def build_capability_matrix(profile: HardwareProfile) -> list[DeviceCapability]:
@@ -81,12 +81,13 @@ def plan_dispatch(
 
     if req == "npu":
         if has_npu and backend_has_npu:
+            decode_dev = "npu" if backend in {"qnn", "onnxruntime-qnn"} else "cpu"
             return DispatchDecision(
                 device="npu",
                 prefill_device="npu",
-                decode_device="cpu",
+                decode_device=decode_dev,  # type: ignore[arg-type]
                 gpu_layers=0,
-                reason=f"Prefill routed to NPU via {backend}.",
+                reason=f"Routing inference to NPU via {backend}.",
             )
         warnings.append(
             f"Requested NPU offload, but backend '{backend}' has no NPU execution path; "
@@ -112,6 +113,16 @@ def plan_dispatch(
             f"Requested {req} offload is unavailable for backend '{backend}'; using CPU."
         )
         return DispatchDecision(device="cpu", reason="Fallback to CPU.", warnings=warnings)
+
+    # Auto mode: route QNN backends straight to a detected NPU.
+    if has_npu and backend in {"qnn", "onnxruntime-qnn"}:
+        return DispatchDecision(
+            device="npu",
+            prefill_device="npu",
+            decode_device="npu",
+            gpu_layers=0,
+            reason="Routing inference to Qualcomm Hexagon NPU via QNN.",
+        )
 
     # Auto mode: only offload to discrete GPU by default; keep shared-RAM iGPU opt-in because
     # iGPU competes with CPU for the same memory bandwidth on 4-16 GB systems.

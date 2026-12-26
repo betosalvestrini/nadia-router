@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.jpg" alt="nadia-router Pixel-Art Shiba Inu Logo" width="180" />
+</p>
+
 # nadia-router
 
 **N.A.D.I.A. Layer 2 (Service 2) — Execution Scheduler & Chipset Dispatcher**
