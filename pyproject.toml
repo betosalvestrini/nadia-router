@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nadia-router"
-version = "0.1.0"
+version = "0.4.0"
 description = "N.A.D.I.A. Layer 2 (Service 2): Capability-aware execution scheduler and chipset dispatcher."
 readme = "README.md"
 license = { file = "LICENSE" }

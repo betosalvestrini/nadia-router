@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import re
+
 from nadia_profiler.models import AcceleratorKind, HardwareProfile
 
-from nadia_router.models import DeviceCapability, DispatchDecision
+from nadia_router.models import (
+    DeviceCapability,
+    DispatchDecision,
+    TaskKind,
+    TaskRouteDecision,
+)
 
 _GPU_LAYER_BACKENDS = {"ik_llama", "llama_cpp", "llama.cpp"}
 _NPU_BACKENDS = {"openvino", "torc", "qnn", "onnxruntime-qnn"}
@@ -31,7 +38,11 @@ def build_capability_matrix(profile: HardwareProfile) -> list[DeviceCapability]:
                     supports_gguf_gpu_layers=True,
                 )
             )
-        elif acc.kind in {AcceleratorKind.VULKAN_IGPU, AcceleratorKind.INTEL_SYCL}:
+        elif acc.kind in {
+            AcceleratorKind.VULKAN_IGPU,
+            AcceleratorKind.INTEL_SYCL,
+            AcceleratorKind.APPLE_METAL,
+        }:
             caps.append(
                 DeviceCapability(
                     device="igpu",
@@ -40,7 +51,11 @@ def build_capability_matrix(profile: HardwareProfile) -> list[DeviceCapability]:
                     supports_gguf_gpu_layers=True,
                 )
             )
-        elif acc.kind in {AcceleratorKind.OPENVINO_NPU, AcceleratorKind.SNAPDRAGON_NPU}:
+        elif acc.kind in {
+            AcceleratorKind.OPENVINO_NPU,
+            AcceleratorKind.SNAPDRAGON_NPU,
+            AcceleratorKind.APPLE_ANE,
+        }:
             caps.append(
                 DeviceCapability(
                     device="npu",
@@ -212,6 +227,20 @@ def plan_dispatch(
             moe_expert_placement="gpu" if is_moe else "cpu",
             reason=f"Discrete GPU detected and supported by {backend}.",
         )
+    has_apple_metal = any(
+        acc.kind == AcceleratorKind.APPLE_METAL for acc in profile.accelerators
+    )
+    if profile.os_name == "macos" and has_apple_metal and backend_has_gpu:
+        layers = gpu_layers if gpu_layers is not None else 99
+        return DispatchDecision(
+            device="igpu",
+            prefill_device="igpu",
+            decode_device="igpu",
+            gpu_layers=layers,
+            offload_policy="apple_metal_unified",
+            moe_expert_placement="gpu" if is_moe else "cpu",
+            reason=f"Apple Silicon Metal unified-memory offload ({layers} layers) via {backend}.",
+        )
     if has_igpu and backend_has_gpu and not is_moe:
         return DispatchDecision(
             device="cpu",
@@ -227,3 +256,66 @@ def plan_dispatch(
         device="cpu",
         reason="CPU execution selected (safe default for backend/hardware combination).",
     )
+
+
+_CODING_RE = re.compile(
+    r"(```|traceback|exception:|syntaxerror|typeerror|"
+    r"\b(refactor|debug|unit test|pytest|regex|sql query|dockerfile|"
+    r"implement (?:a |the )?(?:function|class|method|api)|fix this bug|"
+    r"stack ?trace|compile error)\b|"
+    r"\b[\w/-]+\.(?:py|js|ts|tsx|rs|go|cpp|c|h|java|sql)\b)",
+    flags=re.IGNORECASE,
+)
+_REASONING_RE = re.compile(
+    r"\b(prove|theorem|derive|step[- ]by[- ]step|big[- ]o|time complexity|"
+    r"analyze trade[- ]?offs|compare architecture|mathematical proof|"
+    r"solve for|probability of|differential equation)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def classify_prompt_task(
+    text: str,
+    *,
+    has_tools: bool = False,
+    has_image: bool = False,
+) -> TaskRouteDecision:
+    """Zero-LLM deterministic prompt classifier for multi-model auto-routing."""
+    if has_image:
+        return TaskRouteDecision(
+            task="vision", confidence=0.95, reason="Request includes image input."
+        )
+    raw = (text or "").strip()
+    if not raw:
+        return TaskRouteDecision(task="general", confidence=0.5, reason="Empty prompt.")
+    # Fast path for short everyday greetings/commands (avoids regex scans).
+    if len(raw) <= 24 and "```" not in raw and "." not in raw and "/" not in raw:
+        low = raw.lower()
+        if not any(
+            k in low
+            for k in ("debug", "refactor", "regex", "prove", "derive", "theorem", "pytest")
+        ):
+            return TaskRouteDecision(
+                task="general",
+                confidence=0.80,
+                reason="Short everyday prompt routed to fast general slot.",
+            )
+    if _CODING_RE.search(raw):
+        return TaskRouteDecision(
+            task="coding",
+            confidence=0.88,
+            reason="Detected code block, source path, stack trace, or coding intent.",
+        )
+    if _REASONING_RE.search(raw):
+        return TaskRouteDecision(
+            task="reasoning",
+            confidence=0.82,
+            reason="Detected multi-step math, proof, or deep analysis intent.",
+        )
+    task: TaskKind = "general"
+    reason = (
+        "Tool-assisted everyday request routed to fast general slot."
+        if has_tools
+        else "General chat prompt routed to fast general slot."
+    )
+    return TaskRouteDecision(task=task, confidence=0.75, reason=reason)

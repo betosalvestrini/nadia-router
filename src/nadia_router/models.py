@@ -7,6 +7,15 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 TargetDevice = Literal["cpu", "igpu", "dgpu", "npu", "mixed"]
+TaskKind = Literal["general", "coding", "reasoning", "vision"]
+
+
+class TaskRouteDecision(BaseModel):
+    """Lightweight deterministic task classification for multi-model routing."""
+
+    task: TaskKind
+    confidence: float = Field(ge=0.0, le=1.0)
+    reason: str
 
 
 class DeviceCapability(BaseModel):
