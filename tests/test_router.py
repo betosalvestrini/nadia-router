@@ -116,3 +116,49 @@ def test_moe_hybrid_dispatch_policy() -> None:
     assert d.gpu_layers == 99
     assert d.moe_expert_placement == "hybrid"
     assert d.offload_policy == "moe_igpu_attention_cpu_experts"
+
+
+def test_amd_xdna1_fallback_and_xdna2_flm_routing() -> None:
+    p_xdna1 = simulate_profile(
+        ram_gb=16,
+        accelerators=[
+            AcceleratorInfo(
+                kind=AcceleratorKind.AMD_XDNA_NPU,
+                name="AMD XDNA 1 NPU (Phoenix/Hawk Point) [1022:1502] (/dev/accel/accel0)",
+                vendor="amd",
+                compute_api="xdna1",
+                supports_prefill_offload=False,
+            )
+        ],
+    )
+    d1_npu = plan_dispatch(p_xdna1, backend_name="ik_llama", requested_offload="npu")
+    assert d1_npu.device == "cpu"
+    assert d1_npu.offload_policy == "cpu_only"
+    assert any("XDNA 1" in w for w in d1_npu.warnings)
+
+    d1_flm = plan_dispatch(p_xdna1, backend_name="flm", requested_offload="auto")
+    assert d1_flm.device == "cpu"
+    assert d1_flm.offload_policy == "cpu_only"
+    assert any("XDNA 1" in w for w in d1_flm.warnings)
+
+    p_xdna2 = simulate_profile(
+        ram_gb=32,
+        accelerators=[
+            AcceleratorInfo(
+                kind=AcceleratorKind.AMD_XDNA_NPU,
+                name="AMD XDNA 2 NPU (Strix/Krackan/Halo) [1022:17f0] (/dev/accel/accel0)",
+                vendor="amd",
+                compute_api="xdna2",
+                supports_prefill_offload=True,
+            )
+        ],
+    )
+    d2_flm = plan_dispatch(p_xdna2, backend_name="flm", requested_offload="auto")
+    assert d2_flm.device == "npu"
+    assert d2_flm.prefill_device == "npu"
+    assert d2_flm.decode_device == "npu"
+    assert d2_flm.offload_policy == "npu_xdna2"
+
+    d2_req = plan_dispatch(p_xdna2, backend_name="flm", requested_offload="npu")
+    assert d2_req.device == "npu"
+    assert d2_req.offload_policy == "npu_xdna2"

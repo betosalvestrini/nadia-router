@@ -14,7 +14,8 @@ from nadia_router.models import (
 )
 
 _GPU_LAYER_BACKENDS = {"ik_llama", "llama_cpp", "llama.cpp"}
-_NPU_BACKENDS = {"openvino", "torc", "qnn", "onnxruntime-qnn"}
+_NPU_BACKENDS = {"openvino", "torc", "qnn", "onnxruntime-qnn", "flm", "fastflowlm", "lemonade"}
+_XDNA_BACKENDS = {"flm", "fastflowlm", "lemonade"}
 
 
 def build_capability_matrix(profile: HardwareProfile) -> list[DeviceCapability]:
@@ -51,6 +52,15 @@ def build_capability_matrix(profile: HardwareProfile) -> list[DeviceCapability]:
                     supports_gguf_gpu_layers=True,
                 )
             )
+        elif acc.kind == AcceleratorKind.AMD_XDNA_NPU:
+            caps.append(
+                DeviceCapability(
+                    device="npu",
+                    name=acc.name,
+                    shared_system_ram=True,
+                    supports_npu_prefill=acc.supports_prefill_offload,
+                )
+            )
         elif acc.kind in {
             AcceleratorKind.OPENVINO_NPU,
             AcceleratorKind.SNAPDRAGON_NPU,
@@ -85,7 +95,14 @@ def plan_dispatch(
 
     has_dgpu = any(c.device == "dgpu" for c in caps)
     has_igpu = any(c.device == "igpu" for c in caps)
-    has_npu = any(c.device == "npu" for c in caps)
+    has_usable_npu = any(c.device == "npu" and c.supports_npu_prefill for c in caps)
+    has_xdna1_only = (
+        any(
+            a.kind == AcceleratorKind.AMD_XDNA_NPU and a.compute_api == "xdna1"
+            for a in profile.accelerators
+        )
+        and not has_usable_npu
+    )
     backend_has_gpu = (
         supports_gpu if supports_gpu is not None else (backend in _GPU_LAYER_BACKENDS)
     )
@@ -102,7 +119,27 @@ def plan_dispatch(
         return DispatchDecision(device="cpu", reason=reason)
 
     if req == "npu":
-        if has_npu and backend_has_npu:
+        if has_xdna1_only:
+            warnings.append(
+                "AMD XDNA 1 NPU (Phoenix/Hawk Point) is not supported by Linux "
+                "FastFlowLM/Lemonade LLM runtimes (requires XDNA 2); falling back to CPU."
+            )
+            return DispatchDecision(
+                device="cpu",
+                offload_policy="cpu_only",
+                reason="AMD XDNA 1 NPU is unsupported for Linux LLM offload.",
+                warnings=warnings,
+            )
+        if has_usable_npu and backend_has_npu:
+            if backend in _XDNA_BACKENDS:
+                return DispatchDecision(
+                    device="npu",
+                    prefill_device="npu",
+                    decode_device="npu",
+                    gpu_layers=0,
+                    offload_policy="npu_xdna2",
+                    reason=f"Routing inference to AMD XDNA 2 NPU via {backend}.",
+                )
             decode_dev = "npu" if backend in {"qnn", "onnxruntime-qnn"} else "cpu"
             return DispatchDecision(
                 device="npu",
@@ -203,8 +240,30 @@ def plan_dispatch(
             warnings=warnings,
         )
 
-    # Auto mode: route QNN or caller-declared NPU backends straight to a detected NPU.
-    if has_npu and (backend in {"qnn", "onnxruntime-qnn"} or supports_npu is True):
+    # Auto mode: route QNN, XDNA 2 (flm/lemonade), or caller-declared NPU backends to usable NPU.
+    if has_xdna1_only and backend in _XDNA_BACKENDS:
+        warnings.append(
+            "AMD XDNA 1 NPU (Phoenix/Hawk Point) is not supported by Linux "
+            "FastFlowLM/Lemonade LLM runtimes (requires XDNA 2); falling back to CPU."
+        )
+        return DispatchDecision(
+            device="cpu",
+            offload_policy="cpu_only",
+            reason="AMD XDNA 1 NPU is unsupported for Linux LLM offload.",
+            warnings=warnings,
+        )
+    if has_usable_npu and (
+        backend in {"qnn", "onnxruntime-qnn", *_XDNA_BACKENDS} or supports_npu is True
+    ):
+        if backend in _XDNA_BACKENDS:
+            return DispatchDecision(
+                device="npu",
+                prefill_device="npu",
+                decode_device="npu",
+                gpu_layers=0,
+                offload_policy="npu_xdna2",
+                reason=f"Routing inference to AMD XDNA 2 NPU via {backend}.",
+            )
         decode_dev = "npu" if backend in {"qnn", "onnxruntime-qnn"} or supports_npu else "cpu"
         return DispatchDecision(
             device="npu",
